@@ -1,10 +1,10 @@
 <script>
   import { onMount } from 'svelte';
-  import { Search, Filter, X } from 'lucide-svelte';
+  import { Search, Filter, X, ChevronLeft, ChevronRight } from 'lucide-svelte';
   import PokemonCard from '$lib/components/PokemonCard.svelte';
-  
+
   const API_BASE = 'https://api.ouismaisbon.com/api/v1';
-  
+
   let pokemon = [];
   let allPokemon = []; // Store all pokemon to extract types
   let loading = true;
@@ -14,6 +14,13 @@
   let selectedGeneration = '';
   let availableTypes = [];
   let totalItems = 0;
+
+  // Pagination state
+  let currentPage = 1;
+  let totalPages = 1;
+  let itemsPerPage = 16;
+  let hasNextPage = false;
+  let hasPreviousPage = false;
 
   // Get types from Pokemon data instead of separate endpoint
   async function fetchAllPokemonAndTypes() {
@@ -44,11 +51,12 @@
     try {
       loading = true;
       error = '';
-      
+
       const params = new URLSearchParams({
-        limit: '16'
+        limit: itemsPerPage.toString(),
+        page: currentPage.toString()
       });
-      
+
       // Add filters to API call
       if (selectedType) params.append('type', selectedType);
       if (selectedGeneration) params.append('generation', selectedGeneration);
@@ -56,33 +64,62 @@
         // Use search endpoint for text search
         const searchResponse = await fetch(`${API_BASE}/search?q=${encodeURIComponent(searchTerm.trim())}`);
         const searchData = await searchResponse.json();
-        
+
         if (searchData.success) {
           pokemon = searchData.data;
           totalItems = searchData.data.length;
+          // For search results, disable pagination
+          totalPages = 1;
+          currentPage = 1;
+          hasNextPage = false;
+          hasPreviousPage = false;
         } else {
           error = searchData.message || 'No Pokémon found';
           pokemon = [];
           totalItems = 0;
+          totalPages = 1;
+          hasNextPage = false;
+          hasPreviousPage = false;
         }
         return;
       }
 
       const response = await fetch(`${API_BASE}/pokemon?${params}`);
       const data = await response.json();
-      
+
       if (data.success) {
         pokemon = data.data;
-        totalItems = data.pagination?.totalItems || data.data.length;
+
+        // Update pagination state from API response
+        if (data.pagination) {
+          totalItems = data.pagination.totalItems;
+          totalPages = data.pagination.totalPages;
+          currentPage = data.pagination.currentPage;
+          hasNextPage = data.pagination.hasNextPage;
+          hasPreviousPage = data.pagination.hasPreviousPage;
+          itemsPerPage = data.pagination.itemsPerPage;
+        } else {
+          totalItems = data.data.length;
+          totalPages = 1;
+          currentPage = 1;
+          hasNextPage = false;
+          hasPreviousPage = false;
+        }
       } else {
         error = data.message || 'Failed to fetch Pokémon';
         pokemon = [];
         totalItems = 0;
+        totalPages = 1;
+        hasNextPage = false;
+        hasPreviousPage = false;
       }
     } catch (err) {
       error = 'Error connecting to API: ' + err.message;
       pokemon = [];
       totalItems = 0;
+      totalPages = 1;
+      hasNextPage = false;
+      hasPreviousPage = false;
     } finally {
       loading = false;
     }
@@ -90,16 +127,19 @@
 
   // Search handlers
   function handleSearch() {
+    currentPage = 1; // Reset to first page on new search
     fetchPokemon();
   }
 
   function handleTypeFilter(event) {
     selectedType = event.target.value;
+    currentPage = 1; // Reset to first page on filter change
     fetchPokemon();
   }
 
   function handleGenerationFilter(event) {
     selectedGeneration = event.target.value;
+    currentPage = 1; // Reset to first page on filter change
     fetchPokemon();
   }
 
@@ -107,21 +147,57 @@
     searchTerm = '';
     selectedType = '';
     selectedGeneration = '';
+    currentPage = 1; // Reset to first page
     fetchPokemon();
   }
 
   function clearSearchTerm() {
     searchTerm = '';
+    currentPage = 1; // Reset to first page
     fetchPokemon();
   }
 
   function clearTypeFilter() {
     selectedType = '';
+    currentPage = 1; // Reset to first page
     fetchPokemon();
   }
 
   function clearGenerationFilter() {
     selectedGeneration = '';
+    currentPage = 1; // Reset to first page
+    fetchPokemon();
+  }
+
+  // Pagination handlers
+  function goToPage(page) {
+    if (page >= 1 && page <= totalPages) {
+      currentPage = page;
+      fetchPokemon();
+    }
+  }
+
+  function nextPage() {
+    if (hasNextPage) {
+      currentPage++;
+      fetchPokemon();
+    }
+  }
+
+  function previousPage() {
+    if (hasPreviousPage) {
+      currentPage--;
+      fetchPokemon();
+    }
+  }
+
+  function goToFirstPage() {
+    currentPage = 1;
+    fetchPokemon();
+  }
+
+  function goToLastPage() {
+    currentPage = totalPages;
     fetchPokemon();
   }
 
@@ -282,11 +358,101 @@
 
 <!-- Pokémon Grid -->
 {#if !loading && pokemon.length > 0}
-  <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+  <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 mb-8">
     {#each pokemon as poke}
       <PokemonCard {poke} />
     {/each}
   </div>
+
+  <!-- Pagination -->
+  {#if totalPages > 1 && !searchTerm.trim()}
+    <div class="flex flex-col items-center gap-4 mt-8">
+      <!-- Pagination Info -->
+      <div class="text-sm text-gray-600">
+        Showing {((currentPage - 1) * itemsPerPage) + 1} to {Math.min(currentPage * itemsPerPage, totalItems)} of {totalItems} Pokémon
+      </div>
+
+      <!-- Pagination Controls -->
+      <div class="join">
+        <!-- First Page -->
+        <button
+          class="join-item btn btn-sm"
+          class:btn-disabled={!hasPreviousPage}
+          on:click={goToFirstPage}
+          disabled={!hasPreviousPage}
+        >
+          «
+        </button>
+
+        <!-- Previous Page -->
+        <button
+          class="join-item btn btn-sm"
+          class:btn-disabled={!hasPreviousPage}
+          on:click={previousPage}
+          disabled={!hasPreviousPage}
+        >
+          <ChevronLeft size={16} />
+        </button>
+
+        <!-- Page Numbers -->
+        {#each Array(Math.min(5, totalPages)).fill(0) as _, index}
+          {@const startPage = Math.max(1, Math.min(currentPage - 2, totalPages - 4))}
+          {@const pageNum = startPage + index}
+          {#if pageNum <= totalPages}
+            <button
+              class="join-item btn btn-sm"
+              class:btn-active={pageNum === currentPage}
+              on:click={() => goToPage(pageNum)}
+            >
+              {pageNum}
+            </button>
+          {/if}
+        {/each}
+
+        <!-- Next Page -->
+        <button
+          class="join-item btn btn-sm"
+          class:btn-disabled={!hasNextPage}
+          on:click={nextPage}
+          disabled={!hasNextPage}
+        >
+          <ChevronRight size={16} />
+        </button>
+
+        <!-- Last Page -->
+        <button
+          class="join-item btn btn-sm"
+          class:btn-disabled={!hasNextPage}
+          on:click={goToLastPage}
+          disabled={!hasNextPage}
+        >
+          »
+        </button>
+      </div>
+
+      <!-- Page Jump Input -->
+      <div class="flex items-center gap-2">
+        <span class="text-sm">Go to page:</span>
+        <input
+          type="number"
+          min="1"
+          max={totalPages}
+          class="input input-bordered input-sm w-20"
+          placeholder={currentPage.toString()}
+          on:keydown={(e) => {
+            if (e.key === 'Enter') {
+              const page = parseInt(e.target.value);
+              if (page && page >= 1 && page <= totalPages) {
+                goToPage(page);
+                e.target.value = '';
+              }
+            }
+          }}
+        />
+        <span class="text-sm text-gray-500">of {totalPages}</span>
+      </div>
+    </div>
+  {/if}
 {:else if !loading && pokemon.length === 0 && !error}
   <!-- Empty State -->
   <div class="text-center py-16">
